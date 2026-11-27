@@ -1,6 +1,7 @@
 """任务一 180/420 两帧的位姿测量、结果表与截图。"""
 
 import csv
+import hashlib
 import sys
 from pathlib import Path
 
@@ -180,9 +181,23 @@ def main() -> int:
             alt_path = ROOT / "results" / "t1_zoom_420_40mm.png"
             cv2.imwrite(
                 str(alt_path),
-                compose_zoom(image, annotated_alt,
+                compose_zoom(annotated_alt, annotated_alt,
                              projected_base_alt, projected_top_alt))
             print(f"  已导出：{alt_path}")
+
+            reference_path = ROOT / "results" / "t1_zoom_420.png"
+            new_image = cv2.imread(str(alt_path))
+            reference_image = cv2.imread(str(reference_path))
+            panel_diff = int(np.abs(
+                new_image[:, 640:].astype(np.int32)
+                - reference_image[:, 640:].astype(np.int32)).max())
+            text_diff = int(np.any(
+                new_image[:80, :640] != reference_image[:80, :640], axis=2).sum())
+            print(f"  自检：新图 md5 {hashlib.md5(alt_path.read_bytes()).hexdigest()}")
+            print(f"        20mm 图 md5 "
+                  f"{hashlib.md5(reference_path.read_bytes()).hexdigest()}")
+            print(f"        右面板（x>=640）逐像素最大差：{panel_diff}")
+            print(f"        左面板文字区（x<640, y<80）差异像素数：{text_diff}")
 
             alt_row = [
                 420, f"{time_s:g}", f"{square_alt * 1000:g}",
