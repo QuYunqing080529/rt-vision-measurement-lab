@@ -31,9 +31,9 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="任务一：立方体回放与测距")
     parser.add_argument("--start", type=int, default=lk.PLAY_START)
     parser.add_argument("--stop", type=int, default=lk.PLAY_STOP)
-    parser.add_argument("--calib", type=str, default="work/task1_calibration.npz")
-    parser.add_argument("--out", type=str, default="work/task1_replay.mp4")
-    parser.add_argument("--csv", type=str, default="work/task1_replay_frames.csv")
+    parser.add_argument("--calib", type=str, default="results/task1_calibration.npz")
+    parser.add_argument("--out", type=str, default="results/task1_replay.mp4")
+    parser.add_argument("--csv", type=str, default="results/task1_replay_frames.csv")
     parser.add_argument("--square", type=float, default=None,
                         help="格长（米）；默认取标定文件里的 square_size_m")
     parser.add_argument("--rmse-limit", type=float, default=lk.RMSE_LIMIT_PX)

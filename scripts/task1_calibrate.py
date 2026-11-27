@@ -219,7 +219,7 @@ def main() -> None:
     text_check = _check_text_side(chosen[0], K, dist, objp, args.square)
 
     suffix = f"_{args.tag}" if args.tag else ""
-    npz = lk.ROOT / "work" / f"task1_calibration{suffix}.npz"
+    npz = lk.ROOT / "results" / f"task1_calibration{suffix}.npz"
     npz.parent.mkdir(parents=True, exist_ok=True)
     np.savez(npz, K=K, dist=dist, image_size=np.array([width, height]),
              square_size_m=np.array(args.square))

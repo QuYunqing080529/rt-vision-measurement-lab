@@ -131,7 +131,7 @@ def annotate(frame, info: dict, K, dist, square: float, zoom: int) -> np.ndarray
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="任务一：验收帧核对")
-    parser.add_argument("--calib", type=str, default="work/task1_calibration.npz")
+    parser.add_argument("--calib", type=str, default="results/task1_calibration.npz")
     parser.add_argument("--zoom", type=int, default=4)
     args = parser.parse_args()
 
