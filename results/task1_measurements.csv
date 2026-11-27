@@ -1,0 +1,4 @@
+source_frame,time_s,square_size_mm,optical_depth_m,straight_distance_m,distance_minus_depth_m,reprojection_rmse_px
+180,7.500,20.0,1.1778,1.1788,0.0010,0.2226
+420,17.500,20.0,1.1505,1.1838,0.0332,0.2162
+420,17.500,40.0,2.3010,2.3675,0.0665,0.2162
