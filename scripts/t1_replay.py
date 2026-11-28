@@ -52,6 +52,24 @@ def draw_cube(image, base, top):
         draw_line(image, base[position], top[position], (255, 255, 0))
 
 
+def draw_axes(image, rvec, tvec, matrix, distortion, square, sign):
+    """从棋盘原点画 X、Y 与朝向相机法向的箭头。"""
+    points = np.array([
+        [0.0, 0.0, 0.0],
+        [2.0 * square, 0.0, 0.0],
+        [0.0, 2.0 * square, 0.0],
+        [0.0, 0.0, sign * 2.0 * square],
+    ], dtype=np.float32)
+    projected, _ = cv2.projectPoints(points, rvec, tvec, matrix, distortion)
+    projected = projected.reshape(-1, 2)
+    origin = tuple(np.round(projected[0]).astype(int))
+    for end, color in ((projected[1], (0, 0, 255)),
+                       (projected[2], (0, 255, 0)),
+                       (projected[3], (255, 0, 0))):
+        cv2.arrowedLine(image, origin, tuple(np.round(end).astype(int)),
+                        color, 1, cv2.LINE_AA, tipLength=0.25)
+
+
 CHECK_STATS = (0, 130, 263)
 CHECK_PNG = (0, 130, 253)
 
@@ -265,6 +283,7 @@ def main() -> int:
         for position, text in enumerate(lines):
             cv2.putText(image, text, (8, 22 + 20 * position),
                         cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 255, 255), 1, cv2.LINE_AA)
+        draw_axes(image, rvec, tvec, matrix, distortion, square_size, sign)
         writer.write(image)
 
     writer.release()

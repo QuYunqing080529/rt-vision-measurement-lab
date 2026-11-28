@@ -13,7 +13,8 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from lab.inputs import board_frames, load_calibration
-from t1_replay import CUBE_CELLS, PATTERN, build_object_points, draw_cube
+from t1_replay import (CUBE_CELLS, PATTERN, build_object_points, draw_axes,
+                       draw_cube)
 
 FRAMES = (180, 420)
 REPLAY_START = 168
@@ -102,6 +103,7 @@ def main() -> int:
         )):
             cv2.putText(annotated, text, (8, 22 + 20 * position),
                         cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 255, 255), 1, cv2.LINE_AA)
+        draw_axes(annotated, rvec, tvec, matrix, distortion, square_size, sign)
 
         frame_path = ROOT / "results" / f"t1_frame_{frame_index}.png"
         if frame_path.exists():
@@ -178,6 +180,8 @@ def main() -> int:
                 cv2.putText(annotated_alt, text, (8, 22 + 20 * position),
                             cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 255, 255), 1,
                             cv2.LINE_AA)
+            draw_axes(annotated_alt, rvec_alt, tvec_alt, matrix, distortion,
+                      square_alt, sign_alt)
             alt_path = ROOT / "results" / "t1_zoom_420_40mm.png"
             cv2.imwrite(
                 str(alt_path),
