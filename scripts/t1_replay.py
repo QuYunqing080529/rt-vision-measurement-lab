@@ -1,6 +1,7 @@
 """任务一回放：在棋盘格片段上叠加立方体线框并输出视频。"""
 
 import argparse
+import csv
 import itertools
 import sys
 from pathlib import Path
@@ -183,6 +184,7 @@ def main() -> int:
     first_tag = last_tag = ""
     valid_count = 0
     processed = 0
+    frame_rows = []
 
     for replay_index, source_index, time_s, image in (
         (position, item[0], item[1], item[2])
@@ -207,6 +209,8 @@ def main() -> int:
 
         if points is None or tvec is None or rmse is None or rmse > RMSE_LIMIT:
             invalid.append(replay_index)
+            frame_rows.append([replay_index, source_index, f"{time_s:.3f}", 0,
+                               "", "", ""])
             cv2.rectangle(image, (0, 0), (width - 1, height - 1), (0, 0, 255), 4)
             label = f"NO POSE frame={replay_index}"
             size, _ = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, 0.7, 2)
@@ -237,7 +241,10 @@ def main() -> int:
         draw_cube(image, projected_base, projected_top)
 
         distance = float(np.linalg.norm(tvec))
+        depth = float(tvec.ravel()[2])
         distances.append(distance)
+        frame_rows.append([replay_index, source_index, f"{time_s:.3f}", 1,
+                           f"{rmse:.6f}", f"{depth:.6f}", f"{distance:.6f}"])
         for position in range(4):
             deviations.append(float(np.linalg.norm(
                 projected_base[position] - points[base_indices[position]])))
@@ -261,6 +268,16 @@ def main() -> int:
         writer.write(image)
 
     writer.release()
+
+    frames_output = ROOT / "results" / "t1_replay_frames.csv"
+    with frames_output.open("w", newline="", encoding="utf-8") as file:
+        table = csv.writer(file)
+        table.writerow([
+            "play_frame", "source_frame", "time_s", "valid",
+            "reprojection_rmse_px", "optical_depth_m", "straight_distance_m",
+        ])
+        table.writerows(frame_rows)
+    print(f"逐帧表：{frames_output}（{len(frame_rows) + 1} 行含表头）")
 
     print(f"视频：{output.resolve()}（fourcc={fourcc_used}，fps={fps}）")
     print(f"处理帧数：{processed}")
