@@ -17,7 +17,7 @@ OUTPUT_CSV = ROOT / "results" / "t3_reprojection.csv"
 CALIB_MD = ROOT / "work" / "phone_calib.md"
 
 PATTERN = (9, 6)
-# 屏幕 50 mm 校验条未实测，按屏幕 1:1 假设 25.0 mm；若实测 49.6 mm 则填 0.0248
+# 占位格长；屏幕显示缩放未知，米制尺度未标定；若实测 50 mm 条 49.6 mm 则填 0.0248
 SQUARE = 0.025
 HOLDOUT_FRAMES = 3
 
@@ -162,11 +162,10 @@ def main() -> int:
         "",
         "| 项 | 值 |",
         "|---|---|",
-        f"| 设备型号 | 待补（视频元数据未提供） |",
+        f"| 设备型号 | 设备型号未记录（视频元数据缺失） |",
         f"| 分辨率 | {width}×{height} |",
         f"| 是否变焦 | {read_capture_row('是否变焦')} |",
-        f"| 屏幕 50 mm 实测值 | 未实测，按屏幕 1:1 假设 25.0 mm |",
-        f"| 换算后的格长 | {SQUARE:.4f} m（{SQUARE * 1000:.1f} mm） |",
+        f"| 尺度 | 屏幕显示缩放未知，米制尺度未标定；square_size_m={SQUARE:g} 为占位值 |",
         f"| 棋盘显示在屏幕上 | 是（由 t3_make_board.py 生成并显示在屏幕上） |",
         f"| 标定帧数 / 留出帧数 | {len(calibration_frames)} / {len(holdout_frames)} |",
         f"| 整体 RMS（A/B） | {models[0]['rms']:.4f} / {models[1]['rms']:.4f} px |",
