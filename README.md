@@ -123,3 +123,106 @@ python3 scripts/t1_measure.py
 **问：像素回投能检验什么？若要核验实际距离还需要哪项独立参考？**
 
 答：像素回投检验三件事：角点的顺序与实物对应是否正确；位姿（R、t）是否正确；内参/畸变能否解释这张画面。格长翻倍时 RMSE 0.221282 px 与 54 点像素差 0.0 都不变，不能据此区分 20 mm 与 40 mm 的尺度；要核验实际距离需要不随棋盘缩放的独立长度参考（如卷尺实测），棋盘上的 50 mm 校验尺不能当独立基准，因为它随棋盘一起缩放。
+
+## 任务二：黑屏前后的车辆轨迹估计
+
+### 输入
+
+- 素材：`assets/task2_vehicle_materials.zip`，解包到 `work/vehicle_inputs/`，每段含 `blackout.mp4`、`clean.mp4`、`frames.csv`、`candidates.csv` 四个文件。
+- A 段：原片 270–305 帧，共 36 帧；黑屏 12–19 帧（8 帧），恢复首帧 20；目标为右侧深色皮卡，帧 0 候选 3，中心 (1003.1, 521.0)。
+- B 段：原片 791–827 帧，共 37 帧；黑屏 10–17 帧（8 帧），恢复首帧 18；目标为画面中部红车，帧 0 候选 2，中心 (683.8, 473.5)。
+- 关联只用黑屏版的帧表与候选框；`clean.mp4` 只用于人工中心与恢复截图。
+
+### 复跑命令
+
+```bash
+python3 scripts/t2_inspect.py --case a --frame 0 --draw
+python3 scripts/t2_reference.py
+python3 scripts/t2_track.py --case a --r-sigma 1.5
+python3 scripts/t2_track.py --case a --r-sigma 3.0 --out results/t2_per_frame_a_r3_0.csv
+python3 scripts/t2_track.py --case b
+python3 scripts/t2_plot.py
+python3 scripts/t2_snapshot.py
+```
+
+### 参数表
+
+| 参数 | 取值 | 依据 |
+|---|---|---|
+| alpha | 0.6 | 先验设定，未调优，约 2 帧时间常数 |
+| sigma_a | 1422 px/s² | 二次拟合二次项×2：A 796.15/1253.85、B 54.50/1421.99，x/y 与两段取较大 |
+| sigma_r | 1.5 px | 二次拟合残差 RMS 上界：A 1.383、B 0.635 |
+| R | 2.25 px² | R = σ_r² I |
+| P0 | diag(400, 1e6, 400, 1e6) | p0_pos=20 px、p0_vel=1000 px/s（首帧→次帧位移/dt：A 1011.4、B 797.8） |
+| gate | max(100, 3σ) | 门限下限 100 px 与 3√trace(S) 取大 |
+
+### 结果
+
+`results/t2_reference_errors.csv`：
+
+| case | frame | stage | manual_x_px | manual_y_px | direct_error_px | ema_error_px | kalman_error_px |
+|---|---|---|---|---|---|---|---|
+| a | 14 | blackout | 862.0 | 286.5 | | 42.491 | 15.982 |
+| a | 18 | blackout | 840.5 | 251.5 | | 83.514 | 36.837 |
+| a | 20 | recovery | 831.5 | 235.0 | 9.798 | 36.115 | 9.895 |
+| b | 12 | blackout | 677.0 | 265.0 | | 44.777 | 8.752 |
+| b | 16 | blackout | 675.0 | 225.0 | | 84.820 | 26.106 |
+| b | 18 | recovery | 674.0 | 210.0 | 3.425 | 37.900 | 3.521 |
+
+`results/t2_recovery_comparison.csv`：
+
+| setting | case | frame | pred_x_px | pred_y_px | obs_x_px | obs_y_px | corrected_x_px | corrected_y_px | selected_for_b |
+|---|---|---|---|---|---|---|---|---|---|
+| 1 | a | 20 | 813.868 | 189.407 | 831.558 | 225.202 | 831.509 | 225.105 | 1 |
+| 2 | a | 20 | 811.153 | 186.051 | 831.558 | 225.202 | 831.370 | 224.843 | 0 |
+
+分段帧数（`work/t2_segments.md`）：
+
+| 片段 | 分段 | 帧数 | direct | EMA | Kalman |
+|---|---|---|---|---|---|
+| A | before (0–11) | 12 | 12 | 12 | 12 |
+| A | blackout (12–19) | 8 | 0 | 8 | 8 |
+| A | after (20–35) | 16 | 16 | 16 | 16 |
+| B | before (0–9) | 10 | 10 | 10 | 10 |
+| B | blackout (10–17) | 8 | 0 | 8 | 8 |
+| B | after (18–36) | 19 | 19 | 19 | 19 |
+
+恢复首帧 d = |kf_pred − obs|：a20 为 39.9 px，b18 为 36.4 px。
+
+### 三问
+
+**问：两组测量噪声（σ_r=1.5 与 3.0）如何取舍？**
+
+答：只改 σ_r，a14/a18/a20 的 Kalman 误差为 15.982/36.837/9.895 px（σ_r=1.5）与 17.700/40.146/10.158 px（σ_r=3.0），RMS 分别为 23.877 px 与 26.001 px，选 σ_r=1.5（R=2.25）。
+
+**问：红车是否沿用皮卡选出的设置？**
+
+答：用默认参数跑 B 段（`--case b`），参数表与 A 段 `diff` 结果为 IDENTICAL；b18 的 obs=(674.265, 206.585)、kf=(674.246, 206.488)，对人工中心 (674.0, 210.0) 的 Kalman 误差 3.521 px。
+
+**问：黑屏段三种输出如何表现、参考帧误差多少？**
+
+答：A/B 黑屏各 8 帧 direct 无输出（留空），EMA 保持、Kalman 纯预测；六个参考帧 Kalman 误差为 a14 15.982、a18 36.837、a20 9.895、b12 8.752、b16 26.106、b18 3.521 px，恢复首帧 direct 误差 9.798 / 3.425 px。
+
+### 已知口径与解释
+
+- 观测为关联到的候选框中心；直接输出即观测，黑屏帧或未通过门限的帧记缺测。
+- EMA 在无观测帧保持上一值；Kalman 无观测帧只预测，`state=predict`，首帧 `state=init`。
+- σ_a 取二次拟合二次项系数×2（A x 796.15、y 1253.85；B x 54.50、y 1421.99），x/y 与两段取较大 1421.99 → 1422；σ_r 取二次拟合残差 RMS 上界 1.383 → 1.5。
+- P0=diag(400, 1e6, 400, 1e6)；Q 按恒速模型由 σ_a 与 dt 离散化；gate=max(100, 3√trace(S))。
+- R 对照只改 σ_r（1.5 与 3.0），alpha、sigma_a、P0、gate 均不变。
+- 人工中心来自 `t2_reference_manual.csv` 的搜索窗+分割方法（method 列记录阈值/HSV 与窗），不是硬编码坐标。
+
+### 产物清单（`results/`）
+
+| 文件 | 用途 |
+|---|---|
+| `t2_per_frame_a.csv` | A 段 18 列逐帧表（σ_r=1.5） |
+| `t2_per_frame_a_r3_0.csv` | A 段 σ_r=3.0 对照逐帧表 |
+| `t2_per_frame_b.csv` | B 段 18 列逐帧表（σ_r=1.5） |
+| `t2_recovery_comparison.csv` | a20 两组 pred/obs/corrected 与 `selected_for_b` |
+| `t2_reference_errors.csv` | 六个参考帧的 direct/EMA/Kalman 误差 |
+| `t2_reference_manual.csv` | 六个参考帧的人工中心（复制自 `work/`） |
+| `t2_track_a.png` | A 段 x/y 跟踪曲线与黑屏区间 |
+| `t2_track_b.png` | B 段 x/y 跟踪曲线与黑屏区间 |
+| `t2_recovery_a.png` | A 段恢复首帧截图（候选、接回框、观测/预测/滤波点） |
+| `t2_recovery_b.png` | B 段恢复首帧截图（候选、接回框、观测/预测/滤波点） |
