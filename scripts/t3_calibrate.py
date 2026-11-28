@@ -162,7 +162,7 @@ def main() -> int:
         "",
         "| 项 | 值 |",
         "|---|---|",
-        f"| 设备型号 | 设备型号未记录（视频元数据缺失） |",
+        f"| 设备型号 | ALN-AL00（华为 Mate 60 Pro） |",
         f"| 分辨率 | {width}×{height} |",
         f"| 是否变焦 | {read_capture_row('是否变焦')} |",
         f"| 尺度 | 屏幕显示缩放未知，米制尺度未标定；square_size_m={SQUARE:g} 为占位值 |",
