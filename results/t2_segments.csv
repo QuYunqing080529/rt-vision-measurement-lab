@@ -1,0 +1,7 @@
+case,segment,frames,direct,ema,kalman
+A,before,12,12,12,12
+A,blackout,8,0,8,8
+A,after,16,16,16,16
+B,before,10,10,10,10
+B,blackout,8,0,8,8
+B,after,19,19,19,19
