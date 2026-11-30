@@ -9,6 +9,9 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import t2_segments as segments_module
 RESULTS = ROOT / "results"
 PARAMS = ROOT / "work" / "t2_params.md"
 MANUAL = RESULTS / "t2_reference_manual.csv"
@@ -16,7 +19,6 @@ if not MANUAL.exists():
     MANUAL = ROOT / "work" / "t2_reference_manual.csv"
 
 CASES = ("a", "b")
-BLACKOUT = {"a": (12, 19), "b": (10, 17)}
 
 
 def read_params():
@@ -86,11 +88,11 @@ def plot_case(case, rows, manual, params):
             manual_values.append(manual_x if key_direct.endswith("x") else manual_y)
         axis.plot(manual_times, manual_values, marker="*", linestyle="none",
                   color="black", markersize=10, label="manual", zorder=5)
-        start, stop = BLACKOUT[case]
-        start_time = next(row["time_s"] for row in rows if row["frame"] == start)
-        stop_time = next(row["time_s"] for row in rows if row["frame"] == stop)
-        axis.axvspan(start_time - half, stop_time + half, color="gray",
-                     alpha=0.25, label="blackout")
+        for index, (start, stop) in enumerate(segments_module.blackout_ranges(rows)):
+            start_time = next(row["time_s"] for row in rows if row["frame"] == start)
+            stop_time = next(row["time_s"] for row in rows if row["frame"] == stop)
+            axis.axvspan(start_time - half, stop_time + half, color="gray",
+                         alpha=0.25, label="blackout" if index == 0 else None)
         axis.set_ylabel(label)
         axis.grid(alpha=0.3)
 
@@ -107,24 +109,7 @@ def plot_case(case, rows, manual, params):
 
 
 def segment_stats(case, rows):
-    start, stop = BLACKOUT[case]
-    groups = (
-        (f"before ({rows[0]['frame']}–{start - 1})",
-         [row for row in rows if row["frame"] < start]),
-        (f"blackout ({start}–{stop})",
-         [row for row in rows if start <= row["frame"] <= stop]),
-        (f"after ({stop + 1}–{rows[-1]['frame']})",
-         [row for row in rows if row["frame"] > stop]),
-    )
-    stats = []
-    for label, group in groups:
-        stats.append((
-            label, len(group),
-            sum(1 for row in group if row["direct_x"] != ""),
-            sum(1 for row in group if row["ema_x"] != ""),
-            sum(1 for row in group if row["kf_x"] != ""),
-        ))
-    return stats
+    return segments_module.segment_table(case, rows)
 
 
 def write_segments(all_stats):

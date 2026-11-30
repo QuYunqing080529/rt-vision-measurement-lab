@@ -1,4 +1,8 @@
-"""任务一回放：在棋盘格片段上叠加立方体线框并输出视频。"""
+"""任务一回放：在棋盘格片段上叠加立方体线框并输出视频。
+
+回放区间由 --start/--stop 决定；固定验收帧的检查由 --check-frames 单独指定
+（按**绝对原片帧号**，与回放区间无关，越界自动跳过），两者互不影响。
+"""
 
 import argparse
 import csv
@@ -18,6 +22,7 @@ PATTERN = (9, 6)
 CUBE_CELLS = 2
 RMSE_LIMIT = 1.0
 ROW_COLS = ((2, 4), (2, 6), (4, 6), (4, 4))  # 左上、右上、右下、左下
+BOARD_VIDEO = ROOT / "assets" / "chessboard_104435_preview.mp4"
 
 
 def build_object_points(square_size):
@@ -70,14 +75,30 @@ def draw_axes(image, rvec, tvec, matrix, distortion, square, sign):
                         color, 1, cv2.LINE_AA, tipLength=0.25)
 
 
-CHECK_STATS = (0, 130, 263)
-CHECK_PNG = (0, 130, 253)
+def video_frame_count():
+    capture = cv2.VideoCapture(str(BOARD_VIDEO))
+    try:
+        return int(capture.get(cv2.CAP_PROP_FRAME_COUNT))
+    finally:
+        capture.release()
 
 
-def check_frames(start, object_points, base_points, matrix, distortion, square_size):
-    """导出 0/130/253 三帧 PNG，并打印 0/130/263 的面积、比值、距离与 RMSE。"""
-    for replay_index in (0, 130, 253, 263):
-        source_index = start + replay_index
+def check_frames(source_frames, output_dir, object_points, base_points,
+                 matrix, distortion, square_size):
+    """验收帧检查：输入是**绝对原片帧号**，与回放区间无关。"""
+    total = video_frame_count()
+    kept = []
+    for source_index in source_frames:
+        if 0 <= source_index < total:
+            kept.append(source_index)
+        else:
+            print(f"跳过验收帧 {source_index}：超出原片范围 0–{total - 1}")
+    if not kept:
+        return
+
+    output_dir = Path(output_dir)
+    output_dir.mkdir(parents=True, exist_ok=True)
+    for source_index in kept:
         _, time_s, image = next(board_frames(source_index, source_index + 1))
         gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
         found, corners = cv2.findChessboardCornersSB(gray, PATTERN)
@@ -98,16 +119,14 @@ def check_frames(start, object_points, base_points, matrix, distortion, square_s
         height, width = image.shape[:2]
         if points is None or tvec is None or rmse is None or rmse > RMSE_LIMIT:
             cv2.rectangle(image, (0, 0), (width - 1, height - 1), (0, 0, 255), 4)
-            label = f"NO POSE frame={replay_index}"
+            label = f"NO POSE source={source_index}"
             size, _ = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, 0.7, 2)
             cv2.putText(image, label,
                         ((width - size[0]) // 2, (height + size[1]) // 2),
                         cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 0, 255), 2, cv2.LINE_AA)
-            if replay_index in CHECK_PNG:
-                path = Path(f"results/t1_check_play{replay_index:03d}.png").resolve()
-                cv2.imwrite(str(path), image)
-                print(f"已导出：{path}")
-            print(f"回放 {replay_index}（原片 {source_index}）：无效帧，无 dist/RMSE")
+            path = output_dir / f"t1_check_src{source_index:04d}.png"
+            cv2.imwrite(str(path), image)
+            print(f"验收帧 原片 {source_index}：无效帧，已导出 {path}")
             continue
 
         rotation, _ = cv2.Rodrigues(rvec)
@@ -127,22 +146,18 @@ def check_frames(start, object_points, base_points, matrix, distortion, square_s
 
         draw_cube(image, projected_base, projected_top)
         for position, text in enumerate((
-            f"replay={replay_index} source={source_index}",
+            f"source={source_index}",
             f"t={time_s:.3f}s",
             f"dist={distance:.3f} m",
             f"rmse={rmse:.3f} px",
         )):
             cv2.putText(image, text, (8, 22 + 20 * position),
                         cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 255, 255), 1, cv2.LINE_AA)
-        if replay_index in CHECK_PNG:
-            path = Path(f"results/t1_check_play{replay_index:03d}.png").resolve()
-            cv2.imwrite(str(path), image)
-            print(f"已导出：{path}")
-        if replay_index in CHECK_STATS:
-            print(f"回放 {replay_index}（原片 {source_index}）："
-                  f"底面积 {base_area:.2f} px²，顶面积 {top_area:.2f} px²，"
-                  f"比值 {top_area / base_area:.6f}，dist {distance:.3f} m，"
-                  f"RMSE {rmse:.3f} px")
+        path = output_dir / f"t1_check_src{source_index:04d}.png"
+        cv2.imwrite(str(path), image)
+        print(f"验收帧 原片 {source_index}：底面积 {base_area:.2f} px²，"
+              f"顶面积 {top_area:.2f} px²，比值 {top_area / base_area:.6f}，"
+              f"dist {distance:.3f} m，RMSE {rmse:.3f} px，已导出 {path}")
 
 
 def main() -> int:
@@ -151,6 +166,12 @@ def main() -> int:
     parser.add_argument("--stop", type=int, default=432, help="结束原片帧号（不含）")
     parser.add_argument("--calib", default="results/t1_calibration.npz")
     parser.add_argument("--out", default="results/t1_replay.mp4")
+    parser.add_argument("--check-frames", default="",
+                        help="固定验收帧的原片帧号，逗号分隔；留空则不做检查")
+    parser.add_argument("--check-dir", default="results",
+                        help="验收帧 PNG 输出目录")
+    parser.add_argument("--csv", default="",
+                        help="逐帧表路径；默认正式区间写 results/，其余区间写视频同目录")
     args = parser.parse_args()
 
     calibration = load_calibration(args.calib)
@@ -288,7 +309,12 @@ def main() -> int:
 
     writer.release()
 
-    frames_output = ROOT / "results" / "t1_replay_frames.csv"
+    if args.csv:
+        frames_output = Path(args.csv)
+    elif args.start == 168 and args.stop == 432:
+        frames_output = ROOT / "results" / "t1_replay_frames.csv"
+    else:
+        frames_output = output.with_name(f"{output.stem}_frames.csv")
     with frames_output.open("w", newline="", encoding="utf-8") as file:
         table = csv.writer(file)
         table.writerow([
@@ -315,7 +341,11 @@ def main() -> int:
               f"首帧 sign={int(first_sign):+d}，dot={first_dot:.6f}")
     else:
         print("无有效帧，面积比与距离不可用")
-    check_frames(args.start, object_points, base_points, matrix, distortion, square_size)
+
+    if args.check_frames.strip():
+        wanted = [int(item) for item in args.check_frames.split(",") if item.strip()]
+        check_frames(wanted, ROOT / args.check_dir, object_points, base_points,
+                     matrix, distortion, square_size)
     return 0
 
 

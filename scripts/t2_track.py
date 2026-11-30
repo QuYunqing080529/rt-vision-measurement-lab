@@ -10,20 +10,50 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
 from lab.inputs import vehicle_case_files, vehicle_frames
 
+import t2_segments as segments_module
+
 ALPHA = 0.60
-SIGMA_A = 1422.0
+# 只用皮卡段(A)的二次项估计：max(796.15, 1253.85) = 1253.85 -> 1254
+SIGMA_A = 1254.0
 SIGMA_R = 1.5
 P0_POS = 20.0
 P0_VEL = 1000.0
 GATE_MIN = 100.0
+# 尺度一致性门限：候选框面积与上一次观测面积之比必须落在该区间，
+# 用于在长缺测、预测漂移时拒绝远处的小目标（距离门限对此无能为力）。
+# 面积比窗口 = 候选面积 / 上一次观测面积，用于预测漂移时排除别的目标。
+# 实测：红车 13 帧缺测期内面积降到 0.38 倍；远处小车约 0.13 倍。
+# 取 0.30–3.00（约等于线尺度 0.55–1.73 倍），只做粗筛，细选仍靠最近邻。
+SIZE_RATIO = (0.30, 3.00)
+# 门限上限：避免长期缺测后门限无限放大，把无关目标也纳入。
+GATE_MAX = 200.0
 
 TARGET_CENTER = {"a": (1003.1, 521.0), "b": (683.8, 473.5)}
-KEY_FRAME = {"a": 20, "b": 18}
-BLACKOUT_FIRST = {"a": 12, "b": 10}
-SEGMENTS = {"a": ((0, 11), (20, 35)), "b": ((0, 9), (18, 36))}
-MANUAL_CSV = ROOT / "work" / "t2_reference_manual.csv"
+
+
+def measurement_segments(rows):
+    """由实际有观测的帧推出连续区间，供噪声拟合使用（不写死帧号）。"""
+    segments = []
+    start = previous = None
+    for row in rows:
+        if row["obs"] is None:
+            if start is not None:
+                segments.append((start, previous))
+                start = None
+            continue
+        if start is None:
+            start = row["frame"]
+        elif row["frame"] - previous > 1:
+            segments.append((start, previous))
+            start = row["frame"]
+        previous = row["frame"]
+    if start is not None:
+        segments.append((start, previous))
+    return segments
 
 
 def self_check():
@@ -52,16 +82,27 @@ def process_noise(dt, sigma_a):
     ])
 
 
-def associate(candidates, predicted, gate):
+def associate(candidates, predicted, gate, last_area=None):
+    """先筛距离，再筛尺度一致性；都不满足则本帧判缺测（宁缺勿错）。"""
     best = None
     best_index = None
     best_distance = float("inf")
+    rejected_by_size = 0
     for index, detection in enumerate(candidates):
         center_x, center_y = detection.center
         distance = float(np.hypot(center_x - predicted[0], center_y - predicted[1]))
-        if distance <= gate and distance < best_distance:
+        if distance > gate:
+            continue
+        if last_area:
+            x1, y1, x2, y2 = detection.xyxy
+            area = max((x2 - x1) * (y2 - y1), 1e-6)
+            ratio = area / last_area
+            if not (SIZE_RATIO[0] <= ratio <= SIZE_RATIO[1]):
+                rejected_by_size += 1
+                continue
+        if distance < best_distance:
             best, best_index, best_distance = (center_x, center_y), index, distance
-    return best, best_index
+    return best, best_index, rejected_by_size
 
 
 def track_frames(case, alpha, sigma_a, sigma_r, p0_pos, p0_vel, gate_min):
@@ -84,6 +125,7 @@ def track_frames(case, alpha, sigma_a, sigma_r, p0_pos, p0_vel, gate_min):
     measurement_noise = np.eye(2) * sigma_r ** 2
     ema = np.array(initial, dtype=float)
 
+    last_area = None
     rows = []
     previous_time = None
     for index, frame in enumerate(frames):
@@ -95,13 +137,16 @@ def track_frames(case, alpha, sigma_a, sigma_r, p0_pos, p0_vel, gate_min):
                       + process_noise(dt, sigma_a))
         innovation_covariance = (measurement_matrix @ covariance
                                  @ measurement_matrix.T + measurement_noise)
-        gate = max(gate_min, 3.0 * np.sqrt(float(np.trace(innovation_covariance))))
+        gate = min(max(gate_min, 3.0 * np.sqrt(float(np.trace(innovation_covariance)))),
+                   GATE_MAX)
         predicted = (float(state[0]), float(state[2]))
 
         observation = None
         chosen = None
+        rejected = 0
         if not frame.blackout and frame.candidates:
-            observation, chosen = associate(frame.candidates, predicted, gate)
+            observation, chosen, rejected = associate(
+                frame.candidates, predicted, gate, last_area)
         if observation is not None:
             innovation = np.array([observation[0] - state[0],
                                    observation[1] - state[2]])
@@ -109,6 +154,8 @@ def track_frames(case, alpha, sigma_a, sigma_r, p0_pos, p0_vel, gate_min):
             state = state + gain @ innovation
             covariance = (np.eye(4) - gain @ measurement_matrix) @ covariance
             ema = alpha * np.array(observation) + (1.0 - alpha) * ema
+            x1, y1, x2, y2 = frame.candidates[chosen].xyxy
+            last_area = max((x2 - x1) * (y2 - y1), 1e-6)
             label = "init" if index == 0 else "correct"
         else:
             label = "init" if index == 0 else "predict"
@@ -120,6 +167,7 @@ def track_frames(case, alpha, sigma_a, sigma_r, p0_pos, p0_vel, gate_min):
             "blackout": int(frame.blackout),
             "candidates": len(frame.candidates),
             "chosen": chosen,
+            "rejected_by_size": rejected,
             "gate": gate,
             "obs": observation,
             "direct": observation,
@@ -140,7 +188,7 @@ def measure_noise(case):
     residuals_y = []
     quadratic_x = []
     quadratic_y = []
-    for low, high in SEGMENTS[case]:
+    for low, high in measurement_segments(rows):
         frames = [frame for frame in sorted(series) if low <= frame <= high]
         times = np.array([series[frame][0] for frame in frames])
         xs = np.array([series[frame][1] for frame in frames])
@@ -171,12 +219,7 @@ def measure_noise(case):
 
 
 def manual_centers():
-    centers = {}
-    with MANUAL_CSV.open(encoding="utf-8", newline="") as file:
-        for row in csv.DictReader(file):
-            centers[(row["case"], int(row["frame"]))] = (
-                float(row["manual_x_px"]), float(row["manual_y_px"]))
-    return centers
+    return segments_module.manual_centers()
 
 
 def point(value):
@@ -221,20 +264,31 @@ def run(case, rows, out_path=None):
     print(f"  CSV 行数：{len(rows)} 数据行，{len(rows) + 1} 行含表头")
 
     centers = manual_centers()
-    key = KEY_FRAME[case]
-    row = next(item for item in rows if item["frame"] == key)
-    manual = np.array(centers[(case, key)])
-    print(f"  关键帧 {key}：kf_pred=({point(row['pred'])}), "
-          f"obs=({point(row['obs'])}), kf=({point(row['kf'])})")
-    for label, value in (("kf_pred", row["pred"]), ("obs", row["obs"]),
-                         ("kf", row["kf"])):
-        distance = float(np.linalg.norm(np.array(value) - manual))
-        print(f"    |{label}-manual| = {distance:.3f} px")
-
-    blackout_first = BLACKOUT_FIRST[case]
-    blackout_row = next(item for item in rows if item["frame"] == blackout_first)
-    print(f"  黑屏首帧 {blackout_first}：kf_pred="
-          f"({point(blackout_row['pred'])})")
+    ranges = segments_module.blackout_ranges(rows)
+    key = segments_module.recovery_frame(rows)
+    if key is None:
+        print("  恢复帧：未找到（黑屏之后没有可用观测）")
+    else:
+        row = next(item for item in rows if item["frame"] == key)
+        print(f"  恢复首帧 {key}：kf_pred=({point(row['pred'])}), "
+              f"obs=({point(row['obs'])}), kf=({point(row['kf'])})")
+        manual = centers.get((case, key))
+        if manual is None:
+            print("    （该帧没有人工中心，跳过误差计算）")
+        else:
+            manual = np.array(manual)
+            for label, value in (("kf_pred", row["pred"]), ("obs", row["obs"]),
+                                 ("kf", row["kf"])):
+                if value is None:
+                    print(f"    |{label}-manual| = 缺测（留空）")
+                    continue
+                print(f"    |{label}-manual| = "
+                      f"{float(np.linalg.norm(np.array(value) - manual)):.3f} px")
+    if ranges:
+        blackout_first = ranges[0][0]
+        blackout_row = next(item for item in rows if item["frame"] == blackout_first)
+        print(f"  黑屏首帧 {blackout_first}：kf_pred="
+              f"({point(blackout_row['pred'])})")
     print(f"  已写入：{output}")
     return output
 
@@ -262,9 +316,9 @@ def main() -> int:
               f"取较大者 {stats['sigma_a']:.2f} px/s²；"
               f"首帧→次帧 {stats['displacement']:.3f} px / {stats['dt']:.6f} s "
               f"= {stats['speed']:.1f} px/s")
-    chosen_sigma_a = max(measured["a"]["sigma_a"], measured["b"]["sigma_a"])
-    print(f"σ_a 参数取值：两段较大者 {chosen_sigma_a:.2f} px/s²"
-          f"（SIGMA_A={SIGMA_A:g}）")
+    chosen_sigma_a = measured["a"]["sigma_a"]
+    print(f"σ_a 参数取值：只用皮卡段 A 的二次项 {chosen_sigma_a:.2f} px/s²"
+          f"（SIGMA_A={SIGMA_A:g}）；红车段 {measured['b']['sigma_a']:.2f} 仅参考，不参与选参")
 
     rows = track_frames(args.case, args.alpha, args.sigma_a, args.r_sigma,
                         args.p0_pos, args.p0_vel, args.gate_min)
@@ -277,11 +331,10 @@ def main() -> int:
         "",
         "| 参数 | 取值 | 依据 |",
         "|---|---|---|",
-        f"| alpha | {args.alpha:g} | EMA 平滑权重，1 为不平滑、越小滞后越大 |",
-        f"| sigma_a | {args.sigma_a:g} | 二次拟合二次项系数×2：A (x {a_stats['sigma_ax']:.2f}, "
-        f"y {a_stats['sigma_ay']:.2f})、B (x {b_stats['sigma_ax']:.2f}, "
-        f"y {b_stats['sigma_ay']:.2f}) px/s²，x/y 取较大者、两段再取较大 "
-        f"{chosen_sigma_a:.2f}，取 {args.sigma_a:g} |",
+        f"| alpha | {args.alpha:g} | 先验设定，未调优；30 fps 下约 2 帧时间常数 |",
+        f"| sigma_a | {args.sigma_a:g} | 只用皮卡段 A 定参：二次项×2 取 x "
+        f"{a_stats['sigma_ax']:.2f} / y {a_stats['sigma_ay']:.2f} 的较大值 "
+        f"{chosen_sigma_a:.2f}；红车段 {b_stats['sigma_a']:.2f} 仅参考，不参与选参 |",
         f"| sigma_r | {args.r_sigma:g} | 二次拟合残差 RMS：A ({a_stats['sigma_rx']:.3f}, "
         f"{a_stats['sigma_ry']:.3f})、B ({b_stats['sigma_rx']:.3f}, "
         f"{b_stats['sigma_ry']:.3f}) px，取上界约 1.5 |",

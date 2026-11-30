@@ -10,9 +10,12 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
 from lab.inputs import vehicle_case_files, vehicle_frames
 
-FRAMES = {"a": 20, "b": 18}
+import t2_segments as segments_module
+
 RESULTS = ROOT / "results"
 
 
@@ -40,7 +43,15 @@ def read_clean(case, frame):
 
 
 def main() -> int:
-    for case, frame in FRAMES.items():
+    targets = []
+    for case in ("a", "b"):
+        rows = segments_module.read_rows(case)
+        frame = segments_module.recovery_frame(rows)
+        if frame is None:
+            print(f"{case}：黑屏之后没有可用观测，跳过截图")
+            continue
+        targets.append((case, frame))
+    for case, frame in targets:
         row = read_row(case, frame)
         image = read_clean(case, frame)
         folder = vehicle_case_files(case)
