@@ -1,4 +1,4 @@
-frame,source_frame,time_s,blackout,candidates,chosen,gate_px,obs_x,obs_y
+frame,source_frame,time_s,blackout,candidates,chosen,assoc_gate_px,obs_x,obs_y
 0,791,0.000000,0,10,2,200.000,683.849,473.529
 1,792,0.033367,0,10,3,200.000,683.482,446.911
 2,793,0.066733,0,9,0,200.000,681.732,422.174

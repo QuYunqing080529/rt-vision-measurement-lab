@@ -281,7 +281,7 @@ def run(case, rows, out_path=None):
         writer = csv.writer(file)
         writer.writerow([
             "frame", "source_frame", "time_s", "blackout", "candidates",
-            "chosen", "gate_px", "obs_x", "obs_y", "direct_x", "direct_y",
+            "chosen", "kf_diag_gate_px", "obs_x", "obs_y", "direct_x", "direct_y",
             "ema_x", "ema_y", "kf_pred_x", "kf_pred_y", "kf_x", "kf_y", "state",
         ])
         for row in rows:
@@ -395,7 +395,9 @@ def main() -> int:
         f"{a_stats['dt']:.6f} s = {a_stats['speed']:.1f} px/s，"
         f"B {b_stats['displacement']:.3f} px / {b_stats['dt']:.6f} s = "
         f"{b_stats['speed']:.1f} px/s，取 1000（≥200） |",
-        f"| gate_min | {args.gate_min:g} | 关联门限下限（px），黑屏后预测偏差可达数十像素 |",
+        f"| gate_min | {args.gate_min:g} | **卡尔曼诊断门限的下限**（px），仅记录在逐帧表 "
+        f"`kf_diag_gate_px` 列；不参与正式关联（正式关联固定 200 px）。"
+        f"该诊断值随 R 变化（A 段恢复帧 108.890 / 118.659 px） |",
         "",
         "## 运动模型与噪声（便于独立复核）",
         "",

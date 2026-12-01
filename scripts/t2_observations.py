@@ -91,7 +91,7 @@ def emit(case, out_path, folder=None):
     with path.open("w", newline="", encoding="utf-8") as handle:
         writer = csv.writer(handle)
         writer.writerow(["frame", "source_frame", "time_s", "blackout", "candidates",
-                         "chosen", "gate_px", "obs_x", "obs_y"])
+                         "chosen", "assoc_gate_px", "obs_x", "obs_y"])
         writer.writerows(rows)
     observed = sum(1 for row in rows if row[7] != "")
     blackouts = sum(row[3] for row in rows)

@@ -1,4 +1,4 @@
-frame,source_frame,time_s,blackout,candidates,chosen,gate_px,obs_x,obs_y,direct_x,direct_y,ema_x,ema_y,kf_pred_x,kf_pred_y,kf_x,kf_y,state
+frame,source_frame,time_s,blackout,candidates,chosen,kf_diag_gate_px,obs_x,obs_y,direct_x,direct_y,ema_x,ema_y,kf_pred_x,kf_pred_y,kf_x,kf_y,state
 0,270,0.000000,0,6,3,100.000,1003.075,520.999,1003.075,520.999,1003.075,520.999,1003.075,520.999,1003.075,520.999,init
 1,271,0.033367,0,6,3,141.737,985.594,492.132,985.594,492.132,992.586,503.679,1003.075,520.999,985.629,492.190,correct
 2,272,0.066733,0,7,3,100.000,971.485,467.384,971.485,467.384,979.926,481.902,968.211,463.427,970.974,466.767,correct

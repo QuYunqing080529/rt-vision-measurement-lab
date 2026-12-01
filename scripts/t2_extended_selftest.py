@@ -28,6 +28,8 @@ SOURCE = ROOT / "work" / "vehicle_inputs"
 RESULTS = ROOT / "results"
 
 CASES = ((13, 23), (19, 29))
+# 红车在该恢复帧的候选框中心（只用于校验身份，不作精度依据）
+RED_TRUTH = {13: (674.1, 174.3), 19: (673.4, 141.9)}
 FIRST_BLACKOUT = 10
 ORIGINAL_LAST_BLACKOUT = 17
 
@@ -113,7 +115,24 @@ def main() -> int:
         guess, expected, scored = diagnostics(folder, total, expected_frame)
         chosen_index = int(row["chosen"])
         chosen_distance = next(item[0] for item in scored if item[1] == chosen_index)
+        chosen_ratio = next(item[3] for item in scored if item[1] == chosen_index)
         nearest = scored[0]
+
+        # 显式回归检查：恢复帧号与目标身份都必须对，否则直接失败
+        frames_here = vehicle_frames("b", folder)
+        by_index = {item.index: item for item in frames_here}
+        chosen_centre = by_index[recovery].candidates[chosen_index].center
+        gap = ((chosen_centre[0] - RED_TRUTH[total][0]) ** 2
+               + (chosen_centre[1] - RED_TRUTH[total][1]) ** 2) ** 0.5
+        assert recovery == expected_frame, (
+            f"缺测 {total} 帧：恢复帧应为 {expected_frame}，实际 {recovery}")
+        assert gap < 5.0, (
+            f"缺测 {total} 帧：接回的候选中心 {chosen_centre} 不是红车 "
+            f"{RED_TRUTH[total]}（相差 {gap:.1f} px）")
+        nearer = [item for item in scored if item[0] < chosen_distance]
+        print(f"  身份校验：接回 ({chosen_centre[0]:.1f},{chosen_centre[1]:.1f})，"
+              f"与红车相差 {gap:.2f} px；更近的候选 {len(nearer)} 个，"
+              f"面积/期望 {[round(item[3], 3) for item in nearer]}")
         print(f"\n缺测 {total} 帧：黑屏 {FIRST_BLACKOUT}-{last_blackout}，恢复首帧 {recovery}")
         print(f"  外推点 ({guess[0]:.1f}, {guess[1]:.1f})，期望面积 {expected:.0f} px²，"
           f"恢复帧 {expected_frame}")
@@ -131,6 +150,8 @@ def main() -> int:
             "chosen": chosen_index,
             "chosen_distance": chosen_distance,
             "nearest_first": nearest[1] == chosen_index,
+            "chosen_ratio": chosen_ratio,
+            "nearer": [(item[0], item[3]) for item in nearer],
             "csv": csv_path.name,
             "png": png_path.name,
         })
@@ -138,20 +159,30 @@ def main() -> int:
     lines = ["# 延长缺测自测（B 段，走正式流程）", "",
              "流程：延长缺测素材 → `t2_observations.emit` 生成固定观测表 → "
              "`t2_track --observations` 滤波 → 输出逐帧表与恢复截图。", "",
-             "| 缺测帧数 | 黑屏区间 | 恢复首帧 | 接回中心 | 距外推点 | 面积/期望 | "
-             "最近候选是否红车 | 结论 |",
-             "|---|---|---|---|---|---|---|---|"]
+             "| 缺测帧数 | 黑屏区间 | 恢复首帧（校验） | 接回中心 | 与红车相差 | "
+             "距外推点 | 面积/期望 | 更近候选的面积/期望 | 结论 |",
+             "|---|---|---|---|---|---|---|---|---|"]
     for item in summary:
         obs = item["obs"]
-        ratio = next(entry[3] for entry in item["scored"] if entry[1] == item["chosen"])
-        verdict = "接回原车" if item["nearest_first"] else "尺度门限决定"
+        truth = RED_TRUTH[item["total"]]
+        gap = ((obs[0] - truth[0]) ** 2 + (obs[1] - truth[1]) ** 2) ** 0.5
+        nearer_text = ("、".join(f"{distance:.1f} px / {ratio:.3f}"
+                                 for distance, ratio in item["nearer"]) or "无")
+        if item["nearest_first"]:
+            verdict = "红车即最近候选，直接接回"
+        else:
+            verdict = "红车不是最近候选，由面积门限 0.50 下限决定"
         lines.append(
             f"| {item['total']} | {FIRST_BLACKOUT}-{FIRST_BLACKOUT + item['total'] - 1} | "
-            f"{item['recovery']} | ({obs[0]:.1f}, {obs[1]:.1f}) | "
-            f"{item['chosen_distance']:.1f} px | {ratio:.3f} | "
-            f"{'是' if item['nearest_first'] else '否（有更近的候选）'} | {verdict} |")
+            f"{item['recovery']} | ({obs[0]:.1f}, {obs[1]:.1f}) | {gap:.1f} px | "
+            f"{item['chosen_distance']:.1f} px | {item['chosen_ratio']:.3f} | "
+            f"{nearer_text} | {verdict} |")
     lines += ["", "说明：表中「接回中心」是候选框中心，只用于核对接回的是同一辆车；"
-                  "绝对精度以人工标注为准。"]
+                  "绝对精度以人工标注为准。",
+                  "",
+                  "19 帧时红车距外推点最远（135.6 px），两个更近候选的距离更小，但它们的"
+                  "面积/期望分别只有 0.352 与 0.470，低于 0.50 下限而被排除；红车以 0.993 通过。"
+                  "脚本对恢复帧号与目标身份都有断言，不满足会直接失败。"]
     path = RESULTS / "t2_extended_selftest.md"
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
     print(f"\n已写入：{path}")
