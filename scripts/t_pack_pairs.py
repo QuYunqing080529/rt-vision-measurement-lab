@@ -9,6 +9,7 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[1]
 RESULTS = ROOT / "results"
 GAP = 8
+FOOTER = 36
 
 
 def read(path):
@@ -51,17 +52,28 @@ def horizontal(left_name, right_name, left_text, right_text, output,
     return path
 
 
-def vertical(top_name, bottom_name, top_text, bottom_text, output, label_y=32):
+def vertical(top_name, bottom_name, top_text, bottom_text, output, label_y=32,
+             footer=False):
     top = read(RESULTS / top_name)
     bottom = read(RESULTS / bottom_name)
     width = max(top.shape[1], bottom.shape[1])
-    canvas = np.full((top.shape[0] + GAP + bottom.shape[0], width, 3),
+    bar = FOOTER if footer else 0
+    canvas = np.full((top.shape[0] + bar + GAP + bottom.shape[0] + bar, width, 3),
                      255, np.uint8)
     canvas[:top.shape[0], :top.shape[1]] = top
-    y = top.shape[0] + GAP
+    if footer:
+        cv2.putText(canvas, top_text, (10, top.shape[0] + bar - 11),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.62, (0, 0, 0), 1, cv2.LINE_AA)
+    else:
+        label(canvas, top_text, 10, label_y)
+    y = top.shape[0] + bar + GAP
     canvas[y:y + bottom.shape[0], :bottom.shape[1]] = bottom
-    label(canvas, top_text, 10, label_y)
-    label(canvas, bottom_text, 10, y + label_y)
+    if footer:
+        cv2.putText(canvas, bottom_text,
+                    (10, y + bottom.shape[0] + bar - 11),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.62, (0, 0, 0), 1, cv2.LINE_AA)
+    else:
+        label(canvas, bottom_text, 10, y + label_y)
     path = RESULTS / output
     cv2.imwrite(str(path), canvas)
     print(f"{output}: {canvas.shape[1]}×{canvas.shape[0]}")
@@ -77,7 +89,7 @@ def main() -> int:
                "t2_track_pair.png", label_y=30, label_bg=True)
     vertical("t2_recovery_a.png", "t2_recovery_b.png",
              "A frame 20 (source 290)", "B frame 18 (source 809)",
-             "t2_recovery_pair.png", label_y=100)
+             "t2_recovery_pair.png", footer=True)
     return 0
 
 
