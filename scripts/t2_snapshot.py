@@ -93,6 +93,8 @@ def render(case, frame, row, folder, out_path, frame_setup=None):
         f"obs=({obs[0]:.3f}, {obs[1]:.3f})  "
         f"pred=({predicted[0]:.3f}, {predicted[1]:.3f})  "
         f"kf=({kalman[0]:.3f}, {kalman[1]:.3f})",
+        "d = |kf_pred - obs| (Kalman prediction -> observation);",
+        "the association uses a separate extrapolation gate of 200 px",
     ] + extra
     for position, text in enumerate(lines):
         cv2.putText(image, text, (10, 24 + 22 * position),

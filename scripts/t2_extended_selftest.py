@@ -171,7 +171,7 @@ def main() -> int:
         if item["nearest_first"]:
             verdict = "红车即最近候选，直接接回"
         else:
-            verdict = "红车不是最近候选，由面积门限 0.50 下限决定"
+            verdict = "有两个候选更近，面积比低于 0.50 被排除，接回红车"
         lines.append(
             f"| {item['total']} | {FIRST_BLACKOUT}-{FIRST_BLACKOUT + item['total'] - 1} | "
             f"{item['recovery']} | ({obs[0]:.1f}, {obs[1]:.1f}) | {gap:.1f} px | "
@@ -180,9 +180,9 @@ def main() -> int:
     lines += ["", "说明：表中「接回中心」是候选框中心，只用于核对接回的是同一辆车；"
                   "绝对精度以人工标注为准。",
                   "",
-                  "19 帧时红车距外推点最远（135.6 px），两个更近候选的距离更小，但它们的"
-                  "面积/期望分别只有 0.352 与 0.470，低于 0.50 下限而被排除；红车以 0.993 通过。"
-                  "脚本对恢复帧号与目标身份都有断言，不满足会直接失败。"]
+                  "19 帧时红车距外推点 135.6 px，面积比 0.993；有两个候选比红车更近"
+                  "（79.3 px / 0.352、101.4 px / 0.470），但都低于 0.50 下限，"
+                  "因此最终接回红车。脚本对恢复帧号与目标身份都有断言，不满足会直接失败。"]
     path = RESULTS / "t2_extended_selftest.md"
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
     print(f"\n已写入：{path}")
