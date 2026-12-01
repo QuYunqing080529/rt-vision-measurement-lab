@@ -130,8 +130,8 @@ def associate(candidates, predicted, gate, last_area=None, expected=None):
 
 
 def track_frames(case, alpha, sigma_a, sigma_r, p0_pos, p0_vel, gate_min,
-                 observations=None):
-    folder = vehicle_case_files(case)
+                 observations=None, folder=None):
+    folder = Path(folder) if folder else vehicle_case_files(case)
     frames = vehicle_frames(case, folder)
     if not frames:
         raise ValueError(f"片段 {case} 没有帧")
@@ -421,6 +421,14 @@ def main() -> int:
         f"P0   = diag({args.p0_pos ** 2:g}, {args.p0_vel ** 2:g}, "
         f"{args.p0_pos ** 2:g}, {args.p0_vel ** 2:g})",
         "```",
+        "",
+        "## 关联口径（正式结果使用固定观测表）",
+        "",
+        "- 观测由 `scripts/t2_observations.py` 生成：只用最近两次观测做线性外推，距离门限固定 200 px，",
+        "  再过两层面积门限（候选面积 / 期望面积 ∈ [0.50, 2.00]，候选面积 / 上次观测面积 ∈ [0.10, 4.00]），",
+        "  通过后取最近邻。",
+        "- 该口径不使用卡尔曼状态，因此两组 R 看到完全相同的观测序列。",
+        "- 卡尔曼路径内另有 3√trace(H P Hᵀ) 门限（上限 200 px），仅作诊断，不参与正式观测的关联。",
     ]
     params.write_text("\n".join(lines) + "\n", encoding="utf-8")
     print(f"参数已写入：{params}")

@@ -25,8 +25,8 @@ import t2_track as track
 GATE_PX = 200.0
 
 
-def emit(case, out_path):
-    folder = vehicle_case_files(case)
+def emit(case, out_path, folder=None):
+    folder = Path(folder) if folder else vehicle_case_files(case)
     frames = vehicle_frames(case, folder)
     if not frames:
         raise ValueError(f"片段 {case} 没有帧")

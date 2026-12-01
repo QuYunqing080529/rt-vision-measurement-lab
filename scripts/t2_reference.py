@@ -19,9 +19,9 @@ RESULTS = ROOT / "results"
 VIDEOS = ROOT / "work" / "vehicle_inputs"
 
 MANUAL_BOXES = {
-    ("a", 14): (773, 230, 915, 331),
-    ("a", 18): (752, 201, 888, 297),
-    ("a", 20): (745, 200, 875, 287),
+    ("a", 14): (802, 228, 916, 330),
+    ("a", 18): (793, 200, 886, 283),
+    ("a", 20): (779, 176, 878, 268),
     ("b", 12): (638, 230, 713, 296),
     ("b", 16): (643, 196, 708, 254),
     ("b", 18): (645, 183, 705, 236),
@@ -44,14 +44,15 @@ def load(case, frame):
 
 def panel(case, frame, zoom=2.4, half=110):
     x1, y1, x2, y2 = MANUAL_BOXES[(case, frame)]
-    cx, cy = (x1 + x2) // 2, (y1 + y2) // 2
+    cx, cy = (x1 + x2) / 2.0, (y1 + y2) / 2.0
     image = load(case, frame)
-    x0, y0 = max(cx - half, 0), max(cy - half, 0)
+    x0, y0 = int(max(cx - half, 0)), int(max(cy - half, 0))
     crop = image[y0:y0 + 2 * half, x0:x0 + 2 * half].copy()
     cv2.rectangle(crop, (x1 - x0, y1 - y0), (x2 - x0, y2 - y0), (0, 255, 255), 1)
-    cv2.drawMarker(crop, (cx - x0, cy - y0), (0, 0, 255), cv2.MARKER_CROSS, 13, 1)
+    cv2.drawMarker(crop, (round(cx - x0), round(cy - y0)), (0, 0, 255),
+                   cv2.MARKER_CROSS, 13, 1)
     crop = cv2.resize(crop, None, fx=zoom, fy=zoom, interpolation=cv2.INTER_NEAREST)
-    label = f"{case}{frame}  ({x1},{y1})-({x2},{y2})  c=({cx},{cy})"
+    label = f"{case}{frame}  ({x1},{y1})-({x2},{y2})  c=({cx:.1f},{cy:.1f})"
     cv2.putText(crop, label, (6, 22), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 255), 2,
                 cv2.LINE_AA)
     return crop

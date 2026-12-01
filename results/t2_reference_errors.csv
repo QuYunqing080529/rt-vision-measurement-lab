@@ -1,7 +1,7 @@
 case,frame,stage,manual_x_px,manual_y_px,direct_error_px,ema_error_px,kalman_error_px
-a,14,blackout,844.0,280.5,,58.914,17.719
-a,18,blackout,820.0,249.0,,98.209,33.917
-a,20,recovery,810.0,243.5,28.277,48.015,28.309
+a,14,blackout,859.0,279.0,,50.371,8.377
+a,18,blackout,839.5,241.5,,92.514,27.601
+a,20,recovery,828.5,222.0,4.428,48.549,4.296
 b,12,blackout,675.5,263.0,,46.837,6.563
 b,16,blackout,675.5,225.0,,84.803,26.456
 b,18,recovery,675.0,209.5,3.006,38.365,3.131
