@@ -25,10 +25,14 @@ P0_VEL = 1000.0
 GATE_MIN = 100.0
 # 尺度一致性门限：候选框面积与上一次观测面积之比必须落在该区间，
 # 用于在长缺测、预测漂移时拒绝远处的小目标（距离门限对此无能为力）。
-# 面积比窗口 = 候选面积 / 上一次观测面积，用于预测漂移时排除别的目标。
-# 实测：红车 13 帧缺测期内面积降到 0.38 倍；远处小车约 0.13 倍。
-# 取 0.30–3.00（约等于线尺度 0.55–1.73 倍），只做粗筛，细选仍靠最近邻。
-SIZE_RATIO = (0.30, 3.00)
+# 面积窗口分成两层：
+#   1) 相对"按线性深度模型外推的期望面积"：面积 ∝ 1/Z²，Z 随时间线性增长，
+#      因此 1/√面积 与帧号成线性，用最近若干次观测拟合后外推；
+#   2) 相对"最后一次观测面积"的粗边界，防止外推发散。
+# 实测：红车缺测 13 帧时面积降到上次的 0.38、19 帧时 0.28；
+#       远处小车约 0.13、前景大车约 4 倍，两层都能挡住。
+SIZE_RATIO = (0.50, 2.00)
+SIZE_RATIO_COARSE = (0.10, 4.00)
 # 门限上限：避免长期缺测后门限无限放大，把无关目标也纳入。
 GATE_MAX = 200.0
 
@@ -82,7 +86,24 @@ def process_noise(dt, sigma_a):
     ])
 
 
-def associate(candidates, predicted, gate, last_area=None):
+def expected_area(history, frame):
+    """按"1/√面积 与帧号线性"外推该帧的期望面积；历史不足或趋势不成立时返回 None。"""
+    points = history[-8:]
+    if len(points) < 3:
+        return None
+    frames = np.array([point[0] for point in points], dtype=float)
+    roots = 1.0 / np.sqrt([point[1] for point in points])
+    design = np.vstack([frames, np.ones_like(frames)]).T
+    (slope, intercept), *_ = np.linalg.lstsq(design, roots, rcond=None)
+    if slope <= 0:
+        return None
+    value = slope * frame + intercept
+    if value <= 1e-6:
+        return None
+    return float(1.0 / (value * value))
+
+
+def associate(candidates, predicted, gate, last_area=None, expected=None):
     """先筛距离，再筛尺度一致性；都不满足则本帧判缺测（宁缺勿错）。"""
     best = None
     best_index = None
@@ -93,11 +114,14 @@ def associate(candidates, predicted, gate, last_area=None):
         distance = float(np.hypot(center_x - predicted[0], center_y - predicted[1]))
         if distance > gate:
             continue
+        x1, y1, x2, y2 = detection.xyxy
+        area = max((x2 - x1) * (y2 - y1), 1e-6)
+        if expected:
+            if not (SIZE_RATIO[0] <= area / expected <= SIZE_RATIO[1]):
+                rejected_by_size += 1
+                continue
         if last_area:
-            x1, y1, x2, y2 = detection.xyxy
-            area = max((x2 - x1) * (y2 - y1), 1e-6)
-            ratio = area / last_area
-            if not (SIZE_RATIO[0] <= ratio <= SIZE_RATIO[1]):
+            if not (SIZE_RATIO_COARSE[0] <= area / last_area <= SIZE_RATIO_COARSE[1]):
                 rejected_by_size += 1
                 continue
         if distance < best_distance:
@@ -126,6 +150,7 @@ def track_frames(case, alpha, sigma_a, sigma_r, p0_pos, p0_vel, gate_min):
     ema = np.array(initial, dtype=float)
 
     last_area = None
+    area_history = []
     rows = []
     previous_time = None
     for index, frame in enumerate(frames):
@@ -135,9 +160,10 @@ def track_frames(case, alpha, sigma_a, sigma_r, p0_pos, p0_vel, gate_min):
         state = transition(dt) @ state
         covariance = (transition(dt) @ covariance @ transition(dt).T
                       + process_noise(dt, sigma_a))
-        innovation_covariance = (measurement_matrix @ covariance
-                                 @ measurement_matrix.T + measurement_noise)
-        gate = min(max(gate_min, 3.0 * np.sqrt(float(np.trace(innovation_covariance)))),
+        position_covariance = measurement_matrix @ covariance @ measurement_matrix.T
+        innovation_covariance = position_covariance + measurement_noise
+        # 关联门限只用状态不确定度，不含 R：这样改 R 不会改变观测序列。
+        gate = min(max(gate_min, 3.0 * np.sqrt(float(np.trace(position_covariance)))),
                    GATE_MAX)
         predicted = (float(state[0]), float(state[2]))
 
@@ -146,7 +172,8 @@ def track_frames(case, alpha, sigma_a, sigma_r, p0_pos, p0_vel, gate_min):
         rejected = 0
         if not frame.blackout and frame.candidates:
             observation, chosen, rejected = associate(
-                frame.candidates, predicted, gate, last_area)
+                frame.candidates, predicted, gate, last_area,
+                expected_area(area_history, frame.index))
         if observation is not None:
             innovation = np.array([observation[0] - state[0],
                                    observation[1] - state[2]])
@@ -156,6 +183,7 @@ def track_frames(case, alpha, sigma_a, sigma_r, p0_pos, p0_vel, gate_min):
             ema = alpha * np.array(observation) + (1.0 - alpha) * ema
             x1, y1, x2, y2 = frame.candidates[chosen].xyxy
             last_area = max((x2 - x1) * (y2 - y1), 1e-6)
+            area_history.append((frame.index, last_area))
             label = "init" if index == 0 else "correct"
         else:
             label = "init" if index == 0 else "predict"

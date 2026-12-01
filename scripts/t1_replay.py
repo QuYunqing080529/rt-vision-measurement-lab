@@ -199,6 +199,11 @@ def main() -> int:
         pass
 
     output = Path(args.out)
+    default_output = (args.start == 168 and args.stop == 432)
+    if not default_output and output == Path("results/t1_replay.mp4"):
+        # 换段复跑时默认写到 work/，避免覆盖正式视频
+        output = Path("work") / f"t1_replay_{args.start}_{args.stop}.mp4"
+        print(f"非正式区间且未指定 --out，改写到 {output}")
     output.parent.mkdir(parents=True, exist_ok=True)
     height, width = first_item[2].shape[:2]
     writer = None
