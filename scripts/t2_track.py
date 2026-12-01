@@ -129,7 +129,8 @@ def associate(candidates, predicted, gate, last_area=None, expected=None):
     return best, best_index, rejected_by_size
 
 
-def track_frames(case, alpha, sigma_a, sigma_r, p0_pos, p0_vel, gate_min):
+def track_frames(case, alpha, sigma_a, sigma_r, p0_pos, p0_vel, gate_min,
+                 observations=None):
     folder = vehicle_case_files(case)
     frames = vehicle_frames(case, folder)
     if not frames:
@@ -170,7 +171,10 @@ def track_frames(case, alpha, sigma_a, sigma_r, p0_pos, p0_vel, gate_min):
         observation = None
         chosen = None
         rejected = 0
-        if not frame.blackout and frame.candidates:
+        if observations is not None:
+            # 固定观测表模式：关联与滤波器解耦，两组 R 看到完全相同的观测
+            observation, chosen = observations.get(frame.index, (None, None))
+        elif not frame.blackout and frame.candidates:
             observation, chosen, rejected = associate(
                 frame.candidates, predicted, gate, last_area,
                 expected_area(area_history, frame.index))
@@ -181,9 +185,10 @@ def track_frames(case, alpha, sigma_a, sigma_r, p0_pos, p0_vel, gate_min):
             state = state + gain @ innovation
             covariance = (np.eye(4) - gain @ measurement_matrix) @ covariance
             ema = alpha * np.array(observation) + (1.0 - alpha) * ema
-            x1, y1, x2, y2 = frame.candidates[chosen].xyxy
-            last_area = max((x2 - x1) * (y2 - y1), 1e-6)
-            area_history.append((frame.index, last_area))
+            if chosen is not None and 0 <= chosen < len(frame.candidates):
+                x1, y1, x2, y2 = frame.candidates[chosen].xyxy
+                last_area = max((x2 - x1) * (y2 - y1), 1e-6)
+                area_history.append((frame.index, last_area))
             label = "init" if index == 0 else "correct"
         else:
             label = "init" if index == 0 else "predict"
@@ -248,6 +253,20 @@ def measure_noise(case):
 
 def manual_centers():
     return segments_module.manual_centers()
+
+
+def load_observations(path):
+    """读固定观测表：frame -> (中心, 候选序号)。"""
+    table = {}
+    with open(path, encoding="utf-8", newline="") as handle:
+        for row in csv.DictReader(handle):
+            frame = int(row["frame"])
+            if row["obs_x"] == "":
+                table[frame] = (None, None)
+            else:
+                chosen = int(row["chosen"]) if row["chosen"] != "" else None
+                table[frame] = ((float(row["obs_x"]), float(row["obs_y"])), chosen)
+    return table
 
 
 def point(value):
@@ -332,6 +351,8 @@ def main() -> int:
     parser.add_argument("--gate-min", type=float, default=GATE_MIN)
     parser.add_argument("--out", default=None,
                         help="逐帧表路径，默认 results/t2_per_frame_<case>.csv")
+    parser.add_argument("--observations", default="",
+                        help="固定观测表（scripts/t2_observations.py 生成）；给了就完全跳过关联")
     args = parser.parse_args()
 
     self_check()
@@ -348,8 +369,11 @@ def main() -> int:
     print(f"σ_a 参数取值：只用皮卡段 A 的二次项 {chosen_sigma_a:.2f} px/s²"
           f"（SIGMA_A={SIGMA_A:g}）；红车段 {measured['b']['sigma_a']:.2f} 仅参考，不参与选参")
 
+    table = load_observations(args.observations) if args.observations else None
+    if table is not None:
+        print(f"固定观测表：{args.observations}（{sum(1 for v in table.values() if v[0])} 帧有观测）")
     rows = track_frames(args.case, args.alpha, args.sigma_a, args.r_sigma,
-                        args.p0_pos, args.p0_vel, args.gate_min)
+                        args.p0_pos, args.p0_vel, args.gate_min, observations=table)
     run(args.case, rows, args.out)
 
     a_stats, b_stats = measured["a"], measured["b"]
@@ -372,6 +396,31 @@ def main() -> int:
         f"B {b_stats['displacement']:.3f} px / {b_stats['dt']:.6f} s = "
         f"{b_stats['speed']:.1f} px/s，取 1000（≥200） |",
         f"| gate_min | {args.gate_min:g} | 关联门限下限（px），黑屏后预测偏差可达数十像素 |",
+        "",
+        "## 运动模型与噪声（便于独立复核）",
+        "",
+        "状态 `x = [x, vx, y, vy]^T`，匀速模型，dt 为本帧与上一帧时间差（30 fps 时 dt≈0.0333 s）：",
+        "",
+        "```",
+        "F(dt) = [[1, dt, 0,  0 ],      H = [[1,0,0,0],",
+        "         [0, 1,  0,  0 ],           [0,0,1,0]]",
+        "         [0, 0,  1, dt],",
+        "         [0, 0,  0,  1 ]]",
+        "",
+        f"Q(dt) = sigma_a^2 * [[dt^4/4, dt^3/2,      0,      0],   sigma_a = {args.sigma_a:g} px/s^2",
+        "                     [dt^3/2, dt^2,        0,      0],",
+        "                     [0,      0,      dt^4/4, dt^3/2],",
+        "                     [0,      0,      dt^3/2, dt^2  ]]",
+        "```",
+        "",
+        "两组 R 对照（只改 R，其余完全一致；观测来自同一张固定观测表）：",
+        "",
+        "```",
+        f"设置 1：R = sigma_r^2 * I = {args.r_sigma ** 2:g} * I   (sigma_r = {args.r_sigma:g})",
+        "设置 2：R = 9.0 * I                     (sigma_r = 3)",
+        f"P0   = diag({args.p0_pos ** 2:g}, {args.p0_vel ** 2:g}, "
+        f"{args.p0_pos ** 2:g}, {args.p0_vel ** 2:g})",
+        "```",
     ]
     params.write_text("\n".join(lines) + "\n", encoding="utf-8")
     print(f"参数已写入：{params}")

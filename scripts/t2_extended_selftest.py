@@ -107,7 +107,8 @@ def report(result, expected_frame, truth):
     print(f"\n[缺测 {result['total']} 帧] 黑屏 {result['ranges']}，"
           f"恢复首帧 {result['recovery']}（期望 {expected_frame}）")
     print(f"  pred=({pred[0]:.3f}, {pred[1]:.3f})  gate={gate:.3f}")
-    print(f"  接回 obs=({obs[0]:.3f}, {obs[1]:.3f})，到真值中心 {near_true:.1f} px")
+    print(f"  接回 obs=({obs[0]:.3f}, {obs[1]:.3f})，到该帧候选框中心 {near_true:.1f} px"
+          "（仅用于核对接回的是同一辆车，不作精度依据）")
     print(f"  chosen 候选序号 {row['chosen']}，框中心 "
           f"({tracking.candidates[int(row['chosen'])].center[0]:.1f}, "
           f"{tracking.candidates[int(row['chosen'])].center[1]:.1f})")
@@ -137,7 +138,7 @@ def main() -> int:
         summary.append((total, info, csv_path, png_path))
 
     lines = ["# 延长缺测自测（B 段）", ""]
-    lines.append("| 缺测总帧数 | 黑屏区间 | 恢复首帧 | 接回中心 | 到真值中心 | "
+    lines.append("| 缺测总帧数 | 黑屏区间 | 恢复首帧 | 接回中心 | 到该帧候选框中心 | "
                  "纯最近邻会选 | 结论 |")
     lines.append("|---|---|---|---|---|---|---|")
     for total, info, _csv, _png in summary:
@@ -150,6 +151,9 @@ def main() -> int:
             f"距预测 {info['nearest'][2]:.1f} px | {ok} |")
     lines += [
         "",
+        "说明：表中\"到该帧候选框中心\"是接回的候选框中心与脚本预设参考坐标之差，"
+        "只用于说明**接回的是同一辆车**；绝对精度应以独立人工标注为准。",
+
         "关联规则：距离门限 min(max(100, 3√trace(P)), 200)，其中 P 不含 R（改 R 不改变观测序列）；"
         "尺度门限两层——相对「线性深度外推的期望面积」取 0.50–2.00，"
         "相对「上次观测面积」取 0.10–4.00。",

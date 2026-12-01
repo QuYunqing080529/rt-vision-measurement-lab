@@ -152,9 +152,10 @@ python3 scripts/t1_replay.py --start 288 --stop 311 --out work/replay_288_311.mp
 ```bash
 python3 scripts/t2_inspect.py --case a --frame 0 --draw
 python3 scripts/t2_reference.py
-python3 scripts/t2_track.py --case a --r-sigma 1.5
-python3 scripts/t2_track.py --case a --r-sigma 3.0 --out results/t2_per_frame_a_r3_0.csv
-python3 scripts/t2_track.py --case b
+python3 scripts/t2_observations.py        # 生成固定观测表（关联与滤波器无关）
+python3 scripts/t2_track.py --case a --r-sigma 1.5 --observations results/t2_observations_a.csv
+python3 scripts/t2_track.py --case a --r-sigma 3.0 --observations results/t2_observations_a.csv --out results/t2_per_frame_a_r3_0.csv
+python3 scripts/t2_track.py --case b --observations results/t2_observations_b.csv
 python3 scripts/t2_report.py      # 三张提交表：参考帧误差 / 分段帧数 / 恢复帧对照
 python3 scripts/t2_plot.py
 python3 scripts/t2_snapshot.py
@@ -183,12 +184,12 @@ python3 scripts/t2_extended_selftest.py   # 缺测延长到 13/19 帧的自测�
 
 | case | frame | stage | manual_x_px | manual_y_px | direct_error_px | ema_error_px | kalman_error_px |
 |---|---|---|---|---|---|---|---|
-| a | 14 | blackout | 862.0 | 286.5 | | 42.491 | 16.208 |
-| a | 18 | blackout | 840.5 | 251.5 | | 83.514 | 37.300 |
-| a | 20 | recovery | 831.5 | 235.0 | 9.798 | 36.115 | 9.921 |
-| b | 12 | blackout | 677.0 | 265.0 | | 44.777 | 8.871 |
-| b | 16 | blackout | 675.0 | 225.0 | | 84.820 | 26.354 |
-| b | 18 | recovery | 674.0 | 210.0 | 3.425 | 37.900 | 3.546 |
+| a | 14 | blackout | 844.0 | 280.5 | | 58.914 | 17.719 |
+| a | 18 | blackout | 820.0 | 249.0 | | 98.209 | 33.917 |
+| a | 20 | recovery | 810.0 | 243.5 | 28.277 | 48.015 | 28.309 |
+| b | 12 | blackout | 675.5 | 263.0 | | 46.837 | 6.563 |
+| b | 16 | blackout | 675.5 | 225.0 | | 84.803 | 26.456 |
+| b | 18 | recovery | 675.0 | 209.5 | 3.006 | 38.365 | 3.131 |
 
 `results/t2_recovery_comparison.csv`：
 
@@ -220,15 +221,15 @@ python3 scripts/t2_extended_selftest.py   # 缺测延长到 13/19 帧的自测�
 
 **问：两组测量噪声（σ_r=1.5 与 3.0）如何取舍？**
 
-答：只改 σ_r，a14/a18/a20 的 Kalman 误差为 16.208/37.300/9.921 px（σ_r=1.5）与 18.225/41.102/10.256 px（σ_r=3.0），RMS 分别为 **24.168 px** 与 **26.625 px**，选 σ_r=1.5（R=2.25）。参数只在皮卡段选定，红车段不参与。
+答：两组设置读**同一张固定观测表**（`results/t2_observations_a.csv`），只改 R。a14/a18/a20 的 Kalman 误差为 17.719/33.917/28.309 px（σ_r=1.5）与 17.759/36.521/28.394 px（σ_r=3.0），RMS 分别为 **27.482 px** 与 **28.609 px**，选 σ_r=1.5（R=2.25）。参数只在皮卡段选定，红车段不参与。
 
 **问：红车是否沿用皮卡选出的设置？**
 
-答：用默认参数跑 B 段（`--case b`），参数表与 A 段逐字段一致（sigma_a=1254、sigma_r=1.5、p0=20/1000、gate 规则相同）；b18 的 obs=(674.265, 206.585)、kf=(674.243, 206.462)，对人工中心 (674.0, 210.0) 的 Kalman 误差 **3.546 px**，优于皮卡的 9.921 px。
+答：用默认参数跑 B 段（`--case b`，同样读固定观测表），参数与 A 段逐字段一致（sigma_a=1254、sigma_r=1.5、p0=20/1000）；b18 的 obs=(674.265, 206.585)、kf=(674.243, 206.462)，对人工整车中心 (675.0, 209.5) 的 Kalman 误差 **3.131 px**（直接输出 3.006 px）。
 
 **问：黑屏段三种输出如何表现、参考帧误差多少？**
 
-答：A/B 黑屏各 8 帧 direct 无输出（留空），EMA 保持、Kalman 纯预测；六个参考帧 Kalman 误差为 a14 16.208、a18 37.300、a20 9.921、b12 8.871、b16 26.354、b18 3.546 px，恢复首帧 direct 误差 9.798 / 3.425 px。
+答：A/B 黑屏各 8 帧 direct 无输出（留空），EMA 保持、Kalman 纯预测；六个参考帧 Kalman 误差为 a14 17.719、a18 33.917、a20 28.309、b12 6.563、b16 26.456、b18 3.131 px，恢复首帧 direct 误差 28.277 / 3.006 px。**结论只在实测指标上**：恢复首帧 Kalman 与 direct 基本持平（略差 0.03 / 0.13 px），优势体现在黑屏期间仍能输出，且四个黑屏参考帧都显著优于 EMA（17.7/33.9 vs 58.9/98.2；6.6/26.5 vs 46.8/84.8 px）。
 
 ### 已知口径与解释
 
@@ -236,9 +237,10 @@ python3 scripts/t2_extended_selftest.py   # 缺测延长到 13/19 帧的自测�
 - EMA 在无观测帧保持上一值；Kalman 无观测帧只预测，`state=predict`，首帧 `state=init`。
 - σ_a 只用皮卡段 A 的二次项（x 796.15、y 1253.85，取较大 → 1254）；σ_r 取 A 段二次拟合残差 RMS 上界 1.383 → 1.5。红车段 1421.99 / 0.635 仅作参考，不参与选参，保证 B 段是真正的留出复验。
 - P0=diag(400, 1e6, 400, 1e6)；Q 按恒速模型由 σ_a 与 dt 离散化；gate=min(max(100, 3√trace(H P Hᵀ)), 200)。
-- **关联顺序**：先用距离门限筛，再用尺度一致性（候选面积 / 上一次观测面积 ∈ [0.30, 3.00]）筛，两者都过才接受；都不满足则本帧判缺测（宁缺勿错）。
+- **关联顺序**：先按距离门限筛；再做两层尺度门限——候选面积 / 期望面积 ∈ [0.50, 2.00]（期望面积按线性深度外推）、候选面积 / 上次观测面积 ∈ [0.10, 4.00]；都通过后取最近邻，都不满足则本帧判缺测（宁缺勿错）。
 - R 对照只改 σ_r（1.5 与 3.0），alpha、sigma_a、P0、gate 均不变。
-- 人工中心来自 `t2_reference_manual.csv` 的搜索窗+分割方法（method 列记录阈值/HSV 与窗），不是硬编码坐标。
+- 人工中心：在六张清晰帧上按统一口径**人工框出整车可见外轮廓**（含后视镜/车顶/保险杠，不含地面阴影与车道线），中心取外接矩形中心；框与十字见 `results/t2_reference_boxes.png`，坐标写在 `t2_reference_manual.csv` 的 `window` 列。
+- 两组 R 使用**同一张固定观测表**（`results/t2_observations_a.csv`）：关联只用上次/上上次观测做线性外推 + 固定 200 px 门限 + 面积门限，与滤波器完全无关；`t2_track --observations` 直接读表，因此"只改 R"在数据层成立。
 - **延长缺测自测**（`scripts/t2_extended_selftest.py`，结果见 `results/t2_extended_selftest.md`）：
   - 13 帧（黑屏 10–22）：恢复首帧推导为 23，b18 判为 blackout、direct 留空；接回 (674.1, 174.3)，与真值重合；若只按最近邻会锁到 (734.6, 76.4) 的另一辆车。
   - 19 帧（黑屏 10–28）：恢复首帧 29；真红车此时只剩上次观测面积的 28%，靠「相对期望面积」的第一层门限才被接受，接回 (673.4, 141.9)，距真值 0.1 px；最近邻会锁到 (575.9, 47.8) 的另一辆车。

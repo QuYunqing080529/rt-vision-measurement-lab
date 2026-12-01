@@ -1,4 +1,11 @@
-"""在任务二清晰视频上，用搜索窗 + 粗分割标出 6 个参考帧的人工中心。"""
+"""任务二：在清晰帧上按统一口径人工框出整车，保存框、十字与复核图。
+
+口径：目标车辆的**可见外轮廓**（含后视镜、车顶、保险杠），**不含**地面阴影与车道线。
+六帧用同一口径逐帧人工读数，坐标写在 MANUAL_BOXES 里（原图像素 x1,y1,x2,y2），
+中心取外接矩形中心。输出：
+  results/t2_reference_manual.csv     六个中心 + 口径说明
+  results/t2_reference_boxes.png      3×2 复核图（框 + 十字 + 帧号/坐标）
+"""
 
 import csv
 import sys
@@ -8,115 +15,89 @@ import cv2
 import numpy as np
 
 ROOT = Path(__file__).resolve().parents[1]
-INPUTS = ROOT / "work" / "vehicle_inputs"
-OUTPUT_CSV = ROOT / "work" / "t2_reference_manual.csv"
+RESULTS = ROOT / "results"
+VIDEOS = ROOT / "work" / "vehicle_inputs"
 
-FRAMES = (("a", 14), ("a", 18), ("a", 20), ("b", 12), ("b", 16), ("b", 18))
-WINDOWS = {
-    ("a", 14): (770, 205, 950, 355),
-    ("a", 18): (755, 175, 920, 310),
-    ("a", 20): (745, 155, 910, 295),
-    ("b", 12): (600, 200, 765, 345),
-    ("b", 16): (610, 165, 745, 280),
-    ("b", 18): (615, 145, 750, 260),
+MANUAL_BOXES = {
+    ("a", 14): (773, 230, 915, 331),
+    ("a", 18): (752, 201, 888, 297),
+    ("a", 20): (745, 200, 875, 287),
+    ("b", 12): (638, 230, 713, 296),
+    ("b", 16): (643, 196, 708, 254),
+    ("b", 18): (645, 183, 705, 236),
 }
-DARK_THRESHOLD = 60
-RED_LOW = ((0, 80, 40), (12, 255, 255))
-RED_HIGH = ((168, 80, 40), (180, 255, 255))
+ORDER = (("a", 14), ("a", 18), ("a", 20), ("b", 12), ("b", 16), ("b", 18))
+METHOD = "人工框整车可见外轮廓（含后视镜/车顶/保险杠，不含地面阴影与车道线），中心取外接矩形中心"
 
 
-def read_clean(case, frame):
-    video = cv2.VideoCapture(str(INPUTS / f"{case}_clean.mp4"))
+def load(case, frame):
+    video = cv2.VideoCapture(str(VIDEOS / f"{case}_clean.mp4"))
     try:
-        if not video.set(cv2.CAP_PROP_POS_FRAMES, frame):
-            raise ValueError(f"无法定位 {case} 帧 {frame}")
+        video.set(cv2.CAP_PROP_POS_FRAMES, frame)
         ok, image = video.read()
-        if not ok:
-            raise ValueError(f"无法读取 {case} 帧 {frame}")
     finally:
         video.release()
+    if not ok:
+        raise SystemExit(f"读不到 {case} {frame}")
     return image
 
 
-def segment(case, crop):
-    if case == "a":
-        gray = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY)
-        mask = (gray < DARK_THRESHOLD).astype(np.uint8)
-    else:
-        hsv = cv2.cvtColor(crop, cv2.COLOR_BGR2HSV)
-        mask = cv2.inRange(hsv, *RED_LOW) | cv2.inRange(hsv, *RED_HIGH)
-    kernel_size = 9 if case == "a" else 3
-    return cv2.morphologyEx(mask, cv2.MORPH_CLOSE,
-                            np.ones((kernel_size, kernel_size), np.uint8))
-
-
-def largest_box(mask):
-    count, _, stats, _ = cv2.connectedComponentsWithStats(mask, connectivity=8)
-    if count <= 1:
-        return None
-    index = 1 + int(np.argmax(stats[1:, cv2.CC_STAT_AREA]))
-    x, y, width, height, _ = (int(value) for value in stats[index])
-    return x, y, width, height
+def panel(case, frame, zoom=2.4, half=110):
+    x1, y1, x2, y2 = MANUAL_BOXES[(case, frame)]
+    cx, cy = (x1 + x2) // 2, (y1 + y2) // 2
+    image = load(case, frame)
+    x0, y0 = max(cx - half, 0), max(cy - half, 0)
+    crop = image[y0:y0 + 2 * half, x0:x0 + 2 * half].copy()
+    cv2.rectangle(crop, (x1 - x0, y1 - y0), (x2 - x0, y2 - y0), (0, 255, 255), 1)
+    cv2.drawMarker(crop, (cx - x0, cy - y0), (0, 0, 255), cv2.MARKER_CROSS, 13, 1)
+    crop = cv2.resize(crop, None, fx=zoom, fy=zoom, interpolation=cv2.INTER_NEAREST)
+    label = f"{case}{frame}  ({x1},{y1})-({x2},{y2})  c=({cx},{cy})"
+    cv2.putText(crop, label, (6, 22), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 255), 2,
+                cv2.LINE_AA)
+    return crop
 
 
 def main() -> int:
+    RESULTS.mkdir(parents=True, exist_ok=True)
     rows = []
-    sizes = {}
-    for case, frame in FRAMES:
-        image = read_clean(case, frame)
-        x0, y0, x1, y1 = WINDOWS[(case, frame)]
-        crop = image[y0:y1, x0:x1]
-        mask = segment(case, crop)
-        box = largest_box(mask)
-        if box is None:
-            print(f"{case}{frame}: 搜索窗内没有分割结果", file=sys.stderr)
-            return 1
-        left, top, width, height = box
-        center_x = x0 + left + width / 2.0
-        center_y = y0 + top + height / 2.0
-        method = (f"灰度阈值 gray<{DARK_THRESHOLD} + 9x9 闭运算 + 最大连通域外接框"
-                  if case == "a" else "HSV 红色范围 + 3x3 闭运算 + 最大连通域外接框")
-        window = f"{x0},{y0},{x1},{y1}"
-        rows.append([case, frame, f"{center_x:.1f}", f"{center_y:.1f}",
-                     method, window, width, height])
-        sizes[(case, frame)] = (width, height)
+    panels = []
+    for case, frame in ORDER:
+        x1, y1, x2, y2 = MANUAL_BOXES[(case, frame)]
+        rows.append({
+            "case": case,
+            "frame": frame,
+            "manual_x_px": f"{(x1 + x2) / 2:.1f}",
+            "manual_y_px": f"{(y1 + y2) / 2:.1f}",
+            "method": METHOD,
+            "window": f"{x1},{y1},{x2},{y2}",
+            "box_w": x2 - x1,
+            "box_h": y2 - y1,
+        })
+        panels.append(panel(case, frame))
 
-        box_global = (x0 + left, y0 + top, x0 + left + width, y0 + top + height)
-        pad = 50
-        cx0 = max(box_global[0] - pad, 0)
-        cy0 = max(box_global[1] - pad, 0)
-        cx1 = min(box_global[2] + pad, image.shape[1])
-        cy1 = min(box_global[3] + pad, image.shape[0])
-        tile = image[cy0:cy1, cx0:cx1].copy()
-        cv2.rectangle(tile, (box_global[0] - cx0, box_global[1] - cy0),
-                      (box_global[2] - cx0, box_global[3] - cy0), (0, 255, 0), 2)
-        cx = int(round(center_x)) - cx0
-        cy = int(round(center_y)) - cy0
-        cv2.drawMarker(tile, (cx, cy), (0, 0, 255), cv2.MARKER_CROSS, 16, 2)
-        tile = cv2.resize(tile, None, fx=2.0, fy=2.0, interpolation=cv2.INTER_NEAREST)
-        cv2.putText(tile, f"{case.upper()} frame {frame}", (8, 26),
-                    cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 255, 255), 2, cv2.LINE_AA)
-        path = ROOT / "work" / f"t2_ref_{case}{frame}.png"
-        if not cv2.imwrite(str(path), tile):
-            print(f"无法写入 {path}", file=sys.stderr)
-            return 1
-        print(f"{case} 帧 {frame}: 中心=({center_x:.1f}, {center_y:.1f})，"
-              f"框 {width}x{height} px，图 {path}")
-
-    with OUTPUT_CSV.open("w", newline="", encoding="utf-8") as file:
-        writer = csv.writer(file)
-        writer.writerow(["case", "frame", "manual_x_px", "manual_y_px",
-                         "method", "window", "box_w", "box_h"])
+    path = RESULTS / "t2_reference_manual.csv"
+    with path.open("w", encoding="utf-8", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=["case", "frame", "manual_x_px",
+                                                    "manual_y_px", "method", "window",
+                                                    "box_w", "box_h"])
+        writer.writeheader()
         writer.writerows(rows)
-    print(f"已写入：{OUTPUT_CSV}")
+    print(f"已写入：{path}")
+    for row in rows:
+        print(f"  {row['case']}{row['frame']}: ({row['manual_x_px']}, {row['manual_y_px']}) "
+              f"{row['box_w']}x{row['box_h']}")
 
-    a_frames = [frame for case, frame in FRAMES if case == "a"]
-    a_sizes = [sizes[("a", frame)] for frame in a_frames]
-    shrinks = all(
-        later[0] < earlier[0] and later[1] < earlier[1]
-        for earlier, later in zip(a_sizes, a_sizes[1:])
-    )
-    print(f"A 段三帧框尺寸：{a_sizes}，逐帧变小={shrinks}")
+    height = max(item.shape[0] for item in panels)
+    width = max(item.shape[1] for item in panels)
+    grid = np.full((height * 2 + 8, width * 3 + 16, 3), 255, dtype=np.uint8)
+    for index, item in enumerate(panels):
+        row, column = divmod(index, 3)
+        top = row * (height + 8)
+        left = column * (width + 8)
+        grid[top:top + item.shape[0], left:left + item.shape[1]] = item
+    out = RESULTS / "t2_reference_boxes.png"
+    cv2.imwrite(str(out), grid)
+    print(f"已写入：{out}（{grid.shape[1]}×{grid.shape[0]}）")
     return 0
 
 
